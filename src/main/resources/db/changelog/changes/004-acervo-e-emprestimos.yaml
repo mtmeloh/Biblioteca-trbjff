@@ -1,0 +1,345 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-01-pessoas
+      author: biblioteca-copia
+      comment: Registra identidade civil sem acoplá-la a um papel da biblioteca.
+      changes:
+        - createTable:
+            tableName: pessoa
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_pessoa
+                    nullable: false
+              - column:
+                  name: nome
+                  type: VARCHAR(150)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: email
+                  type: VARCHAR(180)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_pessoa_email
+              - column:
+                  name: cpf
+                  type: VARCHAR(11)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_pessoa_cpf
+              - column:
+                  name: data_cadastro
+                  type: DATE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: ALTER TABLE pessoa ADD CONSTRAINT ck_pessoa_status CHECK (status IN ('ATIVO', 'INATIVO'))
+      rollback:
+        - dropTable:
+            tableName: pessoa
+
+  - changeSet:
+      id: 004-02-papeis-leitor-bibliotecario
+      author: biblioteca-copia
+      changes:
+        - createTable:
+            tableName: leitor
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_leitor
+                    nullable: false
+              - column:
+                  name: pessoa_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_leitor_pessoa
+              - column:
+                  name: telefone
+                  type: VARCHAR(30)
+        - addForeignKeyConstraint:
+            baseTableName: leitor
+            baseColumnNames: pessoa_id
+            referencedTableName: pessoa
+            referencedColumnNames: id
+            constraintName: fk_leitor_pessoa
+            onDelete: RESTRICT
+        - createTable:
+            tableName: bibliotecario
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_bibliotecario
+                    nullable: false
+              - column:
+                  name: pessoa_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_bibliotecario_pessoa
+              - column:
+                  name: matricula
+                  type: VARCHAR(30)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_bibliotecario_matricula
+              - column:
+                  name: funcao
+                  type: VARCHAR(30)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: data_admissao
+                  type: DATE
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: bibliotecario
+            baseColumnNames: pessoa_id
+            referencedTableName: pessoa
+            referencedColumnNames: id
+            constraintName: fk_bibliotecario_pessoa
+            onDelete: RESTRICT
+        - sql:
+            sql: ALTER TABLE bibliotecario ADD CONSTRAINT ck_bibliotecario_funcao CHECK (funcao IN ('BIBLIOTECARIO', 'AUXILIAR', 'COORDENADOR'))
+      rollback:
+        - dropTable:
+            tableName: bibliotecario
+        - dropTable:
+            tableName: leitor
+
+  - changeSet:
+      id: 004-03-exemplares
+      author: biblioteca-copia
+      comment: Representa cada exemplar físico para permitir empréstimo individual e concorrência segura.
+      changes:
+        - sql:
+            sql: ALTER TABLE produto ADD CONSTRAINT ck_produto_estoque_inteiro CHECK (saldo_estoque = trunc(saldo_estoque))
+        - createTable:
+            tableName: exemplar
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_exemplar
+                    nullable: false
+              - column:
+                  name: codigo_acervo
+                  type: VARCHAR(40)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_exemplar_codigo_acervo
+              - column:
+                  name: livro_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: exemplar
+            baseColumnNames: livro_id
+            referencedTableName: produto
+            referencedColumnNames: id
+            constraintName: fk_exemplar_livro
+            onDelete: RESTRICT
+        - createIndex:
+            tableName: exemplar
+            indexName: ix_exemplar_livro_status
+            columns:
+              - column:
+                  name: livro_id
+              - column:
+                  name: status
+        - sql:
+            sql: ALTER TABLE exemplar ADD CONSTRAINT ck_exemplar_status CHECK (status IN ('DISPONIVEL', 'EMPRESTADO', 'INATIVO'))
+        - sql:
+            sql: >
+              INSERT INTO exemplar (codigo_acervo, livro_id, status)
+              SELECT 'MIG-' || p.id || '-' || copia.numero, p.id, 'DISPONIVEL'
+              FROM produto p
+              CROSS JOIN LATERAL generate_series(1, p.saldo_estoque::INTEGER) AS copia(numero)
+              WHERE p.saldo_estoque > 0
+      rollback:
+        - dropTable:
+            tableName: exemplar
+        - sql:
+            sql: ALTER TABLE produto DROP CONSTRAINT ck_produto_estoque_inteiro
+
+  - changeSet:
+      id: 004-04-emprestimos
+      author: biblioteca-copia
+      changes:
+        - createTable:
+            tableName: emprestimo
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_emprestimo
+                    nullable: false
+              - column:
+                  name: leitor_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: bibliotecario_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: data_emprestimo
+                  type: TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: emprestimo
+            baseColumnNames: leitor_id
+            referencedTableName: leitor
+            referencedColumnNames: id
+            constraintName: fk_emprestimo_leitor
+            onDelete: RESTRICT
+        - addForeignKeyConstraint:
+            baseTableName: emprestimo
+            baseColumnNames: bibliotecario_id
+            referencedTableName: bibliotecario
+            referencedColumnNames: id
+            constraintName: fk_emprestimo_bibliotecario
+            onDelete: RESTRICT
+        - createIndex:
+            tableName: emprestimo
+            indexName: ix_emprestimo_leitor_data
+            columns:
+              - column:
+                  name: leitor_id
+              - column:
+                  name: data_emprestimo
+        - sql:
+            sql: ALTER TABLE emprestimo ADD CONSTRAINT ck_emprestimo_status CHECK (status IN ('ATIVO', 'CONCLUIDO', 'CANCELADO'))
+      rollback:
+        - dropTable:
+            tableName: emprestimo
+
+  - changeSet:
+      id: 004-05-itens-emprestimo
+      author: biblioteca-copia
+      comment: Preserva prazo e multa diária no momento do empréstimo.
+      changes:
+        - createTable:
+            tableName: item_emprestimo
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_item_emprestimo
+                    nullable: false
+              - column:
+                  name: emprestimo_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: exemplar_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: data_prevista_devolucao
+                  type: DATE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: multa_diaria
+                  type: NUMERIC(10, 2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: data_devolucao
+                  type: DATE
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: item_emprestimo
+            baseColumnNames: emprestimo_id
+            referencedTableName: emprestimo
+            referencedColumnNames: id
+            constraintName: fk_item_emprestimo_emprestimo
+            onDelete: RESTRICT
+        - addForeignKeyConstraint:
+            baseTableName: item_emprestimo
+            baseColumnNames: exemplar_id
+            referencedTableName: exemplar
+            referencedColumnNames: id
+            constraintName: fk_item_emprestimo_exemplar
+            onDelete: RESTRICT
+        - createIndex:
+            tableName: item_emprestimo
+            indexName: ix_item_emprestimo_emprestimo
+            columns:
+              - column:
+                  name: emprestimo_id
+        - sql:
+            sql: ALTER TABLE item_emprestimo ADD CONSTRAINT ck_item_emprestimo_status CHECK (status IN ('EM_ABERTO', 'DEVOLVIDO', 'CANCELADO'))
+        - sql:
+            sql: ALTER TABLE item_emprestimo ADD CONSTRAINT ck_item_emprestimo_multa CHECK (multa_diaria >= 0)
+        - sql:
+            sql: >
+              ALTER TABLE item_emprestimo
+              ADD CONSTRAINT ck_item_emprestimo_datas
+              CHECK ((status = 'EM_ABERTO' AND data_devolucao IS NULL)
+                  OR (status = 'DEVOLVIDO' AND data_devolucao IS NOT NULL)
+                  OR (status = 'CANCELADO' AND data_devolucao IS NULL))
+        - sql:
+            sql: >
+              CREATE UNIQUE INDEX uk_item_emprestimo_exemplar_aberto
+              ON item_emprestimo (exemplar_id)
+              WHERE status = 'EM_ABERTO'
+      rollback:
+        - dropTable:
+            tableName: item_emprestimo

@@ -1,0 +1,8 @@
+.env
+target/
+work-m2/
+.mvn-cache/
+.idea/
+*.iml
+out/
+.DS_Store
